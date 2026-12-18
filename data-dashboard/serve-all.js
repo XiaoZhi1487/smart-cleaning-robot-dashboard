@@ -1,17 +1,23 @@
 /**
- * 并行启动脚本：同时启动前端 dev server 与 YOLO 标注后端
+ * 并行启动脚本：同时启动前端 dev server 与 SSH 桥后端
  *
  * 运行：npm run serve
- *  - 前端：vue-cli-service serve （默认 http://localhost:8080）
- *  - YOLO ：camera_yolo_server.py （默认 http://localhost:8083/camera）
+ *  - 前端：vue-cli-service serve （默认 http://localhost:8080 / vue.config.js 配置为 8081）
+ *  - SSH ：ssh_server.py （WebSocket 桥 ws://localhost:8084）
  *
- * 结束：在终端按 Ctrl+C 会同时关闭两个子进程。
+ * 说明：YOLO 污渍标注后端（8083）已部署到机器人 Jetson 上，由机器人端
+ * robot_service_manager.py 的 7 号服务「YOLO视觉」启动，地址 http://192.168.0.2:8083/camera，
+ * 平台端通过底部状态栏 CAM 地址直接访问，本脚本默认不再在本机启动 YOLO 后端。
+ * 如仍需在本机跑旧版 YOLO 后端（如离线调试），可设置环境变量 LOCAL_YOLO=1 后再运行。
+ *
+ * 结束：在终端按 Ctrl+C 会同时关闭所有子进程。
  */
 const { spawn } = require('child_process')
 const path = require('path')
 
 const yoloScript = path.resolve(__dirname, 'src/camera_yolo_server/camera_yolo_server.py')
 const sshScript = path.resolve(__dirname, 'src/camera_yolo_server/ssh_server.py')
+const START_LOCAL_YOLO = process.env.LOCAL_YOLO === '1'
 
 // YOLO 后端：优先使用系统 python（Windows 常见路径），否则用 PATH 中的 python
 const pythonCandidates = [
@@ -87,7 +93,10 @@ function startSsh() {
 }
 
 const frontend = startFrontend()
-const yolo = startYolo()
+// YOLO 后端默认由机器人端(7号服务)提供，本机不再自动启动；LOCAL_YOLO=1 时才启动旧版本机后端
+const yolo = START_LOCAL_YOLO
+  ? startYolo()
+  : (console.log('[yolo] 已跳过本机 YOLO 后端（由机器人端 7 号服务提供: http://192.168.0.2:8083/camera）'), null)
 const ssh = startSsh()
 
 function shutdown() {

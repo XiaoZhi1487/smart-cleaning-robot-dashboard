@@ -304,6 +304,22 @@ const chartData = ref([[], [], []]); // [左, 前, 右]
 const WINDOW_MS = 3600 * 1000;    // 趋势只保留最近 1 小时
 const MAX_POINTS = 2000;          // 安全上限(极端高频时兜底,防止无上限增长)
 
+// 对齐到 1/2/5×10^n,保证对数轴刻度为整数(同时消除 72.06389999999999 这类浮点尾巴)
+const niceLogBound = (v, dir) => {
+  if (!isFinite(v) || v <= 0) return v;
+  const exp = Math.floor(Math.log10(v));
+  const base = Math.pow(10, exp);
+  const n = v / base;
+  const steps = [1, 2, 5];
+  if (dir === 'up') {
+    const s = steps.find((s) => s >= n - 1e-9);
+    return (s ?? 10) * base;
+  }
+  let s = 1;
+  for (const c of steps) if (c <= n + 1e-9) s = c;
+  return s * base;
+};
+
 // Y 轴动态调整:依据当前数据范围自动缩放,让小幅波动也能被看清(对数轴,min>0)
 const trendYAxis = () => {
   let min = Infinity, max = -Infinity;
@@ -313,16 +329,21 @@ const trendYAxis = () => {
   const base = {
     name: 'mm',
     nameTextStyle: { color: '#8b9bb4' },
-    axisLabel: { color: '#8b9bb4', formatter: (v) => (v >= 1000 ? (v / 1000) + 'k' : v) },
+    axisLabel: { color: '#8b9bb4', formatter: (v) => (v >= 1000 ? Number((v / 1000).toPrecision(3)) + 'k' : Number(v.toPrecision(3))) },
     axisLine: { lineStyle: { color: 'rgba(0,229,255,0.2)' } },
     splitLine: { lineStyle: { color: 'rgba(0,229,255,0.1)' } }
   };
-  // 无数据或所有值相同(直线)时给宽默认范围,有数据则缩放到数据附近并留边距
+  // 无数据或所有值相同(直线)时给宽默认范围,有数据则按比例留边距并对齐到整数刻度
   if (!isFinite(min) || min === max) {
     return { type: 'log', logBase: 10, min: 1, max: 100000, ...base };
   }
-  const pad = Math.max((max - min) * 0.1, Math.max(min, 1) * 0.05);
-  return { type: 'log', logBase: 10, min: Math.max(0.1, min - pad), max: max + pad, ...base };
+  return {
+    type: 'log',
+    logBase: 10,
+    min: Math.max(0.1, niceLogBound(min / 1.2, 'down')),
+    max: niceLogBound(max * 1.2, 'up'),
+    ...base
+  };
 };
 
 const initChart = () => {

@@ -162,6 +162,7 @@ const displayUrl = computed(() => {
 })
 
 // 从 YOLO 后端 /info 获取原始相机 HTTP 基址(用于彩色原图/深度/红外)
+const isLoopbackHost = (h) => h === 'localhost' || h === '127.0.0.1' || h === '::1'
 const loadDeviceInfo = async () => {
   const host = getYoloHost()
   if (!host) return
@@ -169,7 +170,20 @@ const loadDeviceInfo = async () => {
     const res = await fetch(`${host}/info`)
     const data = await res.json()
     const m = (data.camera_url || '').match(/^(https?:\/\/[^/]+)/)
-    deviceBase.value = m ? m[1] : ''
+    let base = m ? m[1] : ''
+    // 兼容：若后端返回的原始相机地址是本机回环(127.0.0.1/localhost)，而前端访问的 YOLO 后端不是本机，
+    // 则把主机名替换为 YOLO 后端的主机名，保证浏览器能直连彩色/深度/红外流
+    if (base) {
+      try {
+        const camUrl = new URL(base)
+        const yoloUrl = new URL(host)
+        if (isLoopbackHost(camUrl.hostname) && !isLoopbackHost(yoloUrl.hostname)) {
+          camUrl.hostname = yoloUrl.hostname
+          base = camUrl.origin
+        }
+      } catch (e) { /* URL 解析失败则保持原值 */ }
+    }
+    deviceBase.value = base
   } catch (e) {
     deviceBase.value = ''
   }

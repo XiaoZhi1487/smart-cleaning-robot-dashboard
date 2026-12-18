@@ -5,7 +5,17 @@
 
 作者: Jetson Engineer
 日期: 2026-03-09
-版本: 2.0
+版本: 2.1
+变更: 新增 7 号服务「YOLO视觉(污渍识别标注)」; 新增非交互命令行模式(start/stop/restart/status)
+
+命令行用法(非交互，便于脚本/远程调用):
+    python3 robot_service_manager.py                # 交互式菜单
+    python3 robot_service_manager.py status         # 查看所有服务状态
+    python3 robot_service_manager.py start 7        # 启动 7 号服务(自动启动依赖)
+    python3 robot_service_manager.py stop 7         # 停止 7 号服务
+    python3 robot_service_manager.py restart 7      # 重启 7 号服务
+    python3 robot_service_manager.py start all      # 启动全部服务
+    python3 robot_service_manager.py stop all       # 停止全部服务
 """
 
 import subprocess
@@ -13,6 +23,7 @@ import time
 import sys
 import os
 import signal
+import urllib.request
 import psutil
 from datetime import datetime
 
@@ -116,6 +127,19 @@ SERVICES = {
         "log_file": "/tmp/localization.log",
         "delay": 3,
         "description": "基于超声波的定位计算"
+    },
+    7: {
+        "name": "YOLO视觉 (污渍识别标注)",
+        "id": "yolo_vision",
+        "process_patterns": ["camera_yolo_server.py"],
+        "port": 8083,
+        "topic": None,
+        "launch_cmd": None,  # 特殊处理: 直接以参数列表启动(不经 shell)
+        "work_dir": "/home/nvidia/name_huanghongle3/camera_yolo_server",
+        "log_file": "/tmp/yolo_vision.log",
+        "delay": 8,
+        "description": "工业相机流逐帧YOLO污渍标注(Jetson GPU)",
+        "health_url": "http://127.0.0.1:8083/status",  # 附加 HTTP 健康检查
     }
 }
 
@@ -125,7 +149,12 @@ DEPENDENCIES = {
     4: [1],      # STM32控制依赖ROS Bridge
     5: [1],      # 超声波依赖ROS Bridge
     6: [1, 5],   # 定位节点依赖ROS Bridge和超声波
+    7: [2, 3],   # YOLO视觉依赖相机和HTTP视频流(8082原始流)
 }
+
+# 服务启动/停止顺序
+START_ORDER = [1, 2, 3, 4, 5, 6, 7]
+STOP_ORDER = [7, 6, 5, 4, 3, 2, 1]
 
 # ==================== 工具函数 ====================
 
@@ -146,6 +175,11 @@ def get_service_status(service_id):
     topic_available = False
     if config["topic"]:
         topic_available = check_topic_quick(config["topic"])
+
+    # 检查可选 HTTP 健康接口
+    health_ok = True
+    if process_running and config.get("health_url"):
+        health_ok = check_http_health(config["health_url"])
     
     # 综合状态
     if process_running:
@@ -153,6 +187,8 @@ def get_service_status(service_id):
             return "异常", "进程在但端口未监听"
         if config["topic"] and not topic_available:
             return "启动中", "进程在但话题未就绪"
+        if not health_ok:
+            return "启动中", "进程在但健康检查未通过"
         return "运行中", f"PID: {procs[0].pid if procs else 'N/A'}"
     else:
         return "已停止", ""
@@ -178,16 +214,32 @@ def check_port(port):
             return True
     return False
 
-def check_topic_quick(topic):
-    """快速检查话题是否存在"""
+def check_http_health(url, timeout=1.5):
+    """检查 HTTP 健康接口是否返回 200"""
     try:
-        result = subprocess.run(
-            ["ros2", "topic", "list"],
-            capture_output=True, text=True, timeout=2
-        )
-        return topic in result.stdout
-    except:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
         return False
+
+def check_topic_quick(topic):
+    """快速检查话题是否存在。
+    兼容非交互 shell(如远程命令行调用)：首次直接调用 ros2，若失败则通过 bash 加载 ROS 2 环境后再查。"""
+    cmds = [
+        ["ros2", "topic", "list"],
+        ["bash", "-c", "source /opt/ros/humble/setup.bash && ros2 topic list"],
+    ]
+    for cmd in cmds:
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True, text=True, timeout=5
+            )
+            if result.returncode == 0:
+                return topic in result.stdout
+        except Exception:
+            continue
+    return False
 
 def get_system_resources():
     """获取系统资源使用情况"""
@@ -256,14 +308,17 @@ def start_service_single(service_id, auto_deps=True):
                     log(f"依赖服务启动失败，中止", "ERROR")
                     return False
     
-    # 3. 资源检查
+    # 3. 资源检查(交互模式下询问；非交互模式仅告警)
     resources = get_system_resources()
     if resources["memory"] > 90:
         log(f"⚠️  内存使用率过高 ({resources['memory']:.1f}%)!", "WARN")
         log(f"可用内存: {resources['available_memory']:.1f} GB", "WARN")
-        response = input("内存不足，是否继续启动? (y/n): ")
-        if response.lower() != 'y':
-            return False
+        if sys.stdin.isatty():
+            response = input("内存不足，是否继续启动? (y/n): ")
+            if response.lower() != 'y':
+                return False
+        else:
+            log("非交互模式，继续启动", "WARN")
     
     # 4. 启动服务
     log(f"正在启动...")
@@ -328,6 +383,23 @@ def start_service_single(service_id, auto_deps=True):
             """
             process = subprocess.Popen(
                 cmd, shell=True, executable='/bin/bash',
+                stdout=open(config['log_file'], 'w'),
+                stderr=subprocess.STDOUT,
+                preexec_fn=os.setsid,
+                env=env
+            )
+        elif config["id"] == "yolo_vision":
+            # YOLO视觉服务：直接以参数列表启动(不经 shell)，读本机 8082 原始流并输出 8083 标注流
+            cmd = [
+                "python3",
+                os.path.join(config["work_dir"], "camera_yolo_server.py"),
+                "--camera", "http://127.0.0.1:8082/camera",
+                "--port", str(config["port"]),
+                "--device", "cuda:0",
+            ]
+            process = subprocess.Popen(
+                cmd,
+                cwd=config["work_dir"],
                 stdout=open(config['log_file'], 'w'),
                 stderr=subprocess.STDOUT,
                 preexec_fn=os.setsid,
@@ -401,9 +473,9 @@ def show_main_menu():
     
     print()
     print(f"{Colors.CYAN}操作选项:{Colors.END}")
-    print("  [1-6]    启动/停止对应编号的服务")
-    print("  [s1-s6]  仅启动服务 (如: s3 启动HTTP视频流)")
-    print("  [k1-k6]  仅停止服务 (如: k4 停止STM32控制)")
+    print("  [1-7]    启动/停止对应编号的服务")
+    print("  [s1-s7]  仅启动服务 (如: s7 启动YOLO视觉)")
+    print("  [k1-k7]  仅停止服务 (如: k7 停止YOLO视觉)")
     print("  [a]      启动所有服务")
     print("  [o]      停止所有服务")
     print("  [r]      重启所有服务")
@@ -435,27 +507,21 @@ def start_all_services():
     """启动所有服务"""
     log("\n启动所有服务...", "INFO")
     
-    # 按依赖顺序启动
-    start_order = [1, 2, 3, 4, 5, 6]  # 合理的启动顺序
-    
     success_count = 0
-    for service_id in start_order:
+    for service_id in START_ORDER:  # 合理的启动顺序
         if start_service_single(service_id, auto_deps=False):
             success_count += 1
     
     log(f"\n{'='*60}")
-    log(f"启动完成: {success_count}/{len(start_order)} 个服务成功", 
-        "OK" if success_count == len(start_order) else "WARN")
+    log(f"启动完成: {success_count}/{len(START_ORDER)} 个服务成功", 
+        "OK" if success_count == len(START_ORDER) else "WARN")
     show_service_summary()
 
 def stop_all_services():
     """停止所有服务"""
     log("\n停止所有服务...", "INFO")
     
-    # 反向停止
-    stop_order = [6, 5, 4, 3, 2, 1]
-    
-    for service_id in stop_order:
+    for service_id in STOP_ORDER:  # 反向停止
         kill_service(service_id)
     
     log("\n所有服务已停止", "OK")
@@ -470,6 +536,7 @@ def show_service_summary():
     """显示服务摘要"""
     print(f"\n{Colors.CYAN}服务访问信息:{Colors.END}")
     print(f"  📹 视频流: http://192.168.0.2:8082/camera")
+    print(f"  🧠 YOLO标注流: http://192.168.0.2:8083/camera")
     print(f"  🔌 ROS Bridge: ws://192.168.0.2:9090")
     print(f"  📡 ROS话题:")
     print(f"     - /camera/color/image_raw (相机图像)")
@@ -483,11 +550,64 @@ def show_service_summary():
     for id, config in SERVICES.items():
         print(f"  [{id}] {config['log_file']}")
 
+def show_status_summary():
+    """打印所有服务状态(命令行 status 模式)"""
+    print(f"{'编号':<4} {'服务名称':<30} {'状态':<10} {'端口':<6} {'信息'}")
+    print("-" * 78)
+    for id, config in SERVICES.items():
+        status, info = get_service_status(id)
+        port = str(config["port"]) if config["port"] else "-"
+        print(f"{id:<4} {config['name']:<30} {status:<10} {port:<6} {info}")
+
+def run_cli(argv):
+    """非交互命令行模式；返回退出码。无法识别的参数返回 None 交给交互模式处理。"""
+    if not argv:
+        return None
+    action = argv[0].lower()
+
+    if action in ("status", "check"):
+        show_status_summary()
+        return 0
+
+    if action in ("start", "s", "stop", "k", "kill", "restart", "r") and len(argv) >= 2:
+        target = argv[1].lower()
+        if target in ("all", "a"):
+            if action in ("start", "s"):
+                start_all_services()
+            elif action in ("stop", "k", "kill"):
+                stop_all_services()
+            else:
+                restart_all_services()
+            return 0
+        if not target.isdigit() or int(target) not in SERVICES:
+            log(f"无效的服务编号: {argv[1]} (有效范围 1-{max(SERVICES)})", "ERROR")
+            return 2
+        service_id = int(target)
+        if action in ("start", "s"):
+            return 0 if start_service_single(service_id) else 1
+        if action in ("stop", "k", "kill"):
+            return 0 if kill_service(service_id) else 1
+        # restart
+        kill_service(service_id)
+        time.sleep(1)
+        return 0 if start_service_single(service_id) else 1
+
+    if action in ("help", "-h", "--help"):
+        print(__doc__)
+        return 0
+
+    return None
+
 def main():
     """主函数"""
     # 设置ROS环境
     os.environ['ROS_DOMAIN_ID'] = '30'
-    
+
+    # 非交互命令行模式
+    cli_code = run_cli(sys.argv[1:])
+    if cli_code is not None:
+        sys.exit(cli_code)
+
     while True:
         show_main_menu()
         choice = input(f"{Colors.BOLD}请输入操作: {Colors.END}").strip().lower()

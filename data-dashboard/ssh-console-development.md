@@ -151,7 +151,7 @@ E:\python\Python39\python.exe -m pip install websockets
 cd e:\Allcode\shujudaping_1017\data-dashboard
 npm install xterm @xterm/addon-fit
 
-# 3) 一键启动（前端 8081 + YOLO 8083 + SSH 桥 8084）
+# 3) 一键启动（前端 8081 + SSH 桥 8084；YOLO 后端已迁到机器人端 7 号服务，不再随本机启动）
 npm run serve
 ```
 

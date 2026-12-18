@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
 Jetson 服务启动管理器
-一键启动：rosbridge + 相机 + 视频流 + 超声波 + STM32控制
+一键启动：rosbridge + 相机 + 视频流 + 超声波 + STM32控制 + YOLO视觉
 作者: Jetson Engineer
 日期: 2026-03-02
 更新: 2026-03-09 - 添加 STM32 控制节点
+更新: 2026-12-18 - 添加 YOLO 视觉服务(编号7，与 robot_service_manager.py 一致)
 """
 
 import subprocess
@@ -68,6 +69,15 @@ SERVICES = {
         "launch_cmd": None,  # 用函数启动
         "log_file": "/tmp/stm32_control.log",
         "startup_delay": 3,
+    },
+    "yolo_vision": {
+        "name": "YOLO 视觉服务 (污渍识别标注)",
+        "process_patterns": ["camera_yolo_server.py"],
+        "port": 8083,
+        "launch_cmd": None,  # 用函数启动
+        "work_dir": "/home/nvidia/name_huanghongle3/camera_yolo_server",
+        "log_file": "/tmp/yolo_vision.log",
+        "startup_delay": 8,
     }
 }
 
@@ -233,6 +243,25 @@ def start_service(service_key, config):
             stderr=subprocess.STDOUT,
             preexec_fn=os.setsid
         )
+    elif service_key == "yolo_vision":
+        # 特殊处理 YOLO 视觉服务（参数列表直接启动，不经 shell）
+        env = os.environ.copy()
+        env['PYTHONUNBUFFERED'] = '1'
+        cmd = [
+            "python3",
+            os.path.join(config['work_dir'], "camera_yolo_server.py"),
+            "--camera", "http://127.0.0.1:8082/camera",
+            "--port", str(config['port']),
+            "--device", "cuda:0",
+        ]
+        process = subprocess.Popen(
+            cmd,
+            cwd=config['work_dir'],
+            stdout=open(config['log_file'], 'w'),
+            stderr=subprocess.STDOUT,
+            preexec_fn=os.setsid,
+            env=env
+        )
     else:
         # 标准 ROS2 launch
         env = os.environ.copy()
@@ -315,7 +344,7 @@ def main():
     print(f"\n{Colors.BOLD}{'='*60}")
     print("Jetson 服务启动管理器")
     print(f"{'='*60}{Colors.END}")
-    print("功能: 一键启动相机 + HTTP服务器 + ROS桥 + 超声波 + STM32控制")
+    print("功能: 一键启动相机 + HTTP服务器 + ROS桥 + 超声波 + STM32控制 + YOLO视觉")
     print("作者: Jetson Engineer")
     print("")
     
@@ -357,6 +386,9 @@ def main():
     
     # 5. 启动 STM32 控制节点
     results['stm32_control'] = start_service('stm32_control', SERVICES['stm32_control'])
+
+    # 6. 启动 YOLO 视觉服务（依赖相机 + HTTP 视频流已启动）
+    results['yolo_vision'] = start_service('yolo_vision', SERVICES['yolo_vision'])
     
     # 最终状态
     log("\n" + "="*60)
@@ -381,6 +413,7 @@ def main():
     # 显示访问地址
     log("\n服务地址:")
     log("  📹 视频流: http://192.168.0.2:8082/camera")
+    log("  🧠 YOLO标注流: http://192.168.0.2:8083/camera")
     log("  🔌 ROS:    ws://192.168.0.2:9090")
     log("  📡 超声波: /wave_length (ROS Topic)")
     log("  🎮 控制:   /stm32_cmd, /stm32_result, /stm32_status")

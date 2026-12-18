@@ -1,11 +1,28 @@
 import { reactive } from 'vue'
 import ROSLIB from 'roslib'
 
+// YOLO 污渍标注流默认地址：由机器人（Jetson）上的 7 号服务「YOLO视觉」提供（端口 8083）
+export const DEFAULT_CAMERA_URL = 'http://192.168.0.2:8083/camera'
+
+// 旧版本的默认值（YOLO 后端曾跑在 PC 本机 localhost:8083）；本地缓存仍是旧默认值时自动迁移到机器端
+const LEGACY_LOCAL_CAMERA_URLS = [
+  'http://localhost:8083/camera',
+  'http://127.0.0.1:8083/camera'
+]
+function resolveCameraUrl() {
+  const saved = localStorage.getItem('cameraUrl')
+  if (!saved || LEGACY_LOCAL_CAMERA_URLS.includes(saved)) {
+    if (saved) localStorage.setItem('cameraUrl', DEFAULT_CAMERA_URL)
+    return DEFAULT_CAMERA_URL
+  }
+  return saved
+}
+
 // 全局连接状态（各页面与底部状态栏共享）
 export const rosState = reactive({
   connected: false,
   url: localStorage.getItem('rosServerUrl') || 'ws://192.168.0.2:9090',
-  cameraUrl: localStorage.getItem('cameraUrl') || 'http://localhost:8083/camera',
+  cameraUrl: resolveCameraUrl(),
   videoSource: localStorage.getItem('videoSource') || 'ros'
 })
 

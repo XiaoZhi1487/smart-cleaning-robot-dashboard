@@ -134,8 +134,8 @@ const { t, locale } = useI18n()
 // 底部连接设置：ROS 服务器（拆分为 IP + 端口）
 const rosIp = ref('192.168.0.2')
 const rosPort = ref('9090')
-// 相机（YOLO 带标注流）地址
-const cameraIp = ref('http://localhost:8083/camera')
+// 相机（YOLO 带标注流）地址：由机器人(Jetson)上的 7 号服务提供，页面挂载时以 rosState.cameraUrl(含本地缓存)为准
+const cameraIp = ref('http://192.168.0.2:8083/camera')
 
 const parseRosUrl = () => {
   const m = rosState.url.match(/^ws:\/\/([^:]+):(\d+)/)

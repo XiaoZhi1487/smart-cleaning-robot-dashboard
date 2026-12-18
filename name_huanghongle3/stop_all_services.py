@@ -15,6 +15,7 @@ print("停止所有 Jetson 服务")
 print("="*60)
 
 services = [
+    ("YOLO 视觉", ["camera_yolo_server.py"]),
     ("相机", ["gemini_330_series", "component_container", "orbbec_camera"]),
     ("HTTP 服务器", ["camera_http_node"]),
     ("ROS Bridge", ["rosbridge_websocket"]),

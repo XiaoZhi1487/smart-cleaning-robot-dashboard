@@ -17,17 +17,15 @@ Vue 3 · Vue CLI · Pinia · vue-i18n · ECharts 6 · roslib · YOLO (Flask/Open
 ## 快速开始
 
 ```bash
-# 前端（端口 8081）
+# 前端（端口 8081；YOLO 后端已迁移到机器人端，本机默认不再启动）
 npm install
 npm run serve
 
 # 超声波 UDP + WebSocket 转发服务
 python sensor_server.py
-
-# 工业相机 YOLO 标注服务（端口 8083）
-cd src/camera_yolo_server
-python camera_yolo_server.py --camera http://192.168.0.3:8082/camera --port 8083
 ```
+
+**YOLO 污渍标注服务（端口 8083）已部署在机器人 Jetson 上**，由机器人端 `robot_service_manager.py` 的 **7 号服务「YOLO视觉」** 启动（工作目录 `/home/nvidia/name_huanghongle3/camera_yolo_server`），平台端默认 CAM 地址为 `http://192.168.0.2:8083/camera`（底部状态栏 CAM 输入框可修改并记忆）。`src/camera_yolo_server/` 仅保留为旧版本机后端，需本机调试时设 `LOCAL_YOLO=1` 后 `npm run serve` 才会启动。
 
 浏览器访问 `http://localhost:8081`。
 
@@ -39,7 +37,7 @@ src/
 ├── store/        # 全局 ROS 连接状态
 ├── locales/      # 六语言词条
 ├── router/       # 路由配置
-└── camera_yolo_server/   # YOLO 相机标注服务
+└── camera_yolo_server/   # ssh_server.py（SSH终端桥，8084）+ 旧版本机 YOLO 后端（默认不启动）
 ```
 
 ## 生产构建
